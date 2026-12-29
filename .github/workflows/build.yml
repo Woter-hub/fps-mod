@@ -1,0 +1,125 @@
+name: Build Forge Mod
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Unzip MDK and find project root
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ZIP MDK не найден!"
+            exit 1
+          fi
+          unzip -q "$ZIP_FILE" -d mdk_extracted
+          BUILD_FILE=$(find mdk_extracted -name "build.gradle" | head -n 1)
+          if [ -z "$BUILD_FILE" ]; then
+            echo "build.gradle не найден!"
+            exit 1
+          fi
+          MDK_DIR=$(dirname "$BUILD_FILE")
+          echo "MDK_DIR=$MDK_DIR" >> $GITHUB_ENV
+          echo "Проект найден в: $MDK_DIR"
+
+      - name: Inject FPS Boost code
+        run: |
+          cd "$MDK_DIR"
+          sed -i 's/^mod_id=.*/mod_id=fpsboost/' gradle.properties
+          sed -i 's/^mod_name=.*/mod_name=FPS Boost/' gradle.properties
+          cat << 'EOF' > src/main/java/com/example/examplemod/ExampleMod.java
+          package com.example.examplemod;
+
+          import com.mojang.brigadier.CommandDispatcher;
+          import net.minecraft.client.CloudStatus;
+          import net.minecraft.client.GraphicsStatus;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.client.ParticleStatus;
+          import net.minecraft.commands.CommandSourceStack;
+          import net.minecraft.commands.Commands;
+          import net.minecraft.network.chat.Component;
+          import net.minecraftforge.api.distmarker.Dist;
+          import net.minecraftforge.common.MinecraftForge;
+          import net.minecraftforge.event.RegisterCommandsEvent;
+          import net.minecraftforge.event.TickEvent;
+          import net.minecraftforge.eventbus.api.SubscribeEvent;
+          import net.minecraftforge.fml.common.Mod;
+          import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+          import net.minecraftforge.fml.loading.FMLEnvironment;
+
+          @Mod(ExampleMod.MODID)
+          public class ExampleMod {
+              public static final String MODID = "fpsboost";
+              private static boolean boostApplied = false;
+
+              public ExampleMod() {
+                  MinecraftForge.EVENT_BUS.register(this);
+                  if (FMLEnvironment.dist == Dist.CLIENT) {
+                      MinecraftForge.EVENT_BUS.register(ClientEvents.class);
+                  }
+              }
+
+              public static void applyBoost() {
+                  if (FMLEnvironment.dist != Dist.CLIENT) return;
+                  Minecraft mc = Minecraft.getInstance();
+                  if (mc == null || mc.options == null) return;
+                  mc.options.particles().set(ParticleStatus.MINIMAL);
+                  mc.options.graphicsMode().set(GraphicsStatus.FAST);
+                  mc.options.renderClouds().set(CloudStatus.OFF);
+                  mc.options.entityDistanceScaling().set(0.5D);
+                  mc.options.biomeBlendRadius().set(0);
+                  mc.options.vsync().set(false);
+                  mc.options.maxFps().set(60);
+              }
+
+              @SubscribeEvent
+              public void onRegisterCommands(RegisterCommandsEvent event) {
+                  CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
+                  dispatcher.register(Commands.literal("fpsboost")
+                      .executes(ctx -> {
+                          applyBoost();
+                          ctx.getSource().sendSuccess(() -> Component.literal("§a[FPSBoost] Оптимизация включена!"), false);
+                          return 1;
+                      }));
+              }
+
+              @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.FORGE)
+              public static class ClientEvents {
+                  @SubscribeEvent
+                  public static void onClientTick(TickEvent.ClientTickEvent event) {
+                      if (event.phase != TickEvent.Phase.END) return;
+                      Minecraft mc = Minecraft.getInstance();
+                      if (mc.player != null && !boostApplied) {
+                          boostApplied = true;
+                          applyBoost();
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Build mod with Gradle
+        run: |
+          cd "$MDK_DIR"
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+
+      - name: Upload built JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: fps-mod-jar
+          path: ${{ env.MDK_DIR }}/build/libs/*.jar
