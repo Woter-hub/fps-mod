@@ -41,6 +41,32 @@ jobs:
           cd "$MDK_DIR"
           sed -i 's/^mod_id=.*/mod_id=fpsboost/' gradle.properties
           sed -i 's/^mod_name=.*/mod_name=FPS Boost/' gradle.properties
+          
+          # Добавляем репозиторий SpongePowered в settings.gradle
+          cat << 'EOF' >> settings.gradle
+          pluginManagement {
+              repositories {
+                  gradlePluginPortal()
+                  maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+              }
+          }
+          EOF
+          
+          # Применяем плагин Mixin в build.gradle
+          sed -i 's/^plugins {/plugins {\n    id "org.spongepowered.mixin" version "0.7.+"/' build.gradle
+          
+          # Добавляем annotationProcessor и настраиваем refmap
+          cat << 'EOF' >> build.gradle
+          dependencies {
+              annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+          }
+          mixin {
+              add sourceSets.main, "fpsboost.refmap.json"
+              config "fpsboost.mixins.json"
+          }
+          EOF
+          
+          # Создаём Java-классы
           cat << 'EOF' > src/main/java/com/example/examplemod/ExampleMod.java
           package com.example.examplemod;
 
@@ -56,6 +82,7 @@ jobs:
               }
           }
           EOF
+          
           mkdir -p src/main/java/com/example/examplemod/mixin
           cat << 'EOF' > src/main/java/com/example/examplemod/mixin/EntityShadowMixin.java
           package com.example.examplemod.mixin;
@@ -78,13 +105,13 @@ jobs:
                   cancellable = true
               )
               private static void fpsboost_cancelShadow(PoseStack poseStack, MultiBufferSource bufferSource, Entity entity, float partialTicks, float shadowRadius, LevelReader levelReader, float something, CallbackInfo ci) {
-                  // Отменяем тени для сущностей дальше 32 блоков от камеры
                   if (entity.distanceToSqr(0, 0, 0) > 1024.0D) {
                       ci.cancel();
                   }
               }
           }
           EOF
+          
           cat << 'EOF' > src/main/java/com/example/examplemod/mixin/ParticleMixin.java
           package com.example.examplemod.mixin;
 
@@ -103,13 +130,13 @@ jobs:
                   cancellable = true
               )
               private void fpsboost_cancelParticle(Particle particle, CallbackInfo ci) {
-                  // Отменяем частицы, которые находятся дальше 100 блоков от камеры
                   if (particle.getPos().distanceToSqr(0, 0, 0) > 10000.0D) {
                       ci.cancel();
                   }
               }
           }
           EOF
+          
           cat << 'EOF' > src/main/resources/fpsboost.mixins.json
           {
             "required": true,
@@ -124,13 +151,10 @@ jobs:
             "minVersion": "0.8"
           }
           EOF
-          # Включаем плагин Mixin и настраиваем refmap в build.gradle
-          if ! grep -q "org.spongepowered.mixin" build.gradle; then
-            echo "apply plugin: 'org.spongepowered.mixin'" >> build.gradle
-            echo "mixin {" >> build.gradle
-            echo "    add sourceSets.main, \"fpsboost.refmap.json\"" >> build.gradle
-            echo "    config \"fpsboost.mixins.json\"" >> build.gradle
-            echo "}" >> build.gradle
+          
+          # Добавляем MixinConfigs в mods.toml
+          if ! grep -q "MixinConfigs" src/main/resources/META-INF/mods.toml; then
+            echo 'MixinConfigs="fpsboost.mixins.json"' >> src/main/resources/META-INF/mods.toml
           fi
 
       - name: Build mod with Gradle
