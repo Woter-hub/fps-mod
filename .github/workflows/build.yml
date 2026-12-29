@@ -42,20 +42,23 @@ jobs:
           sed -i 's/^mod_id=.*/mod_id=fpsboost/' gradle.properties
           sed -i 's/^mod_name=.*/mod_name=FPS Boost/' gradle.properties
           
-          # Добавляем репозиторий SpongePowered в settings.gradle
-          cat << 'EOF' >> settings.gradle
+          # 1. Правильно настраиваем settings.gradle (блок pluginManagement в НАЧАЛЕ файла)
+          cat << 'EOF' > settings.gradle
           pluginManagement {
               repositories {
                   gradlePluginPortal()
+                  maven { url = 'https://maven.minecraftforge.net/' }
                   maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+                  maven { url = 'https://maven.parchmentmc.org' }
               }
           }
+          rootProject.name = 'fpsboost'
           EOF
           
-          # Применяем плагин Mixin в build.gradle
+          # 2. Добавляем плагин Mixin в build.gradle (в блок plugins)
           sed -i 's/^plugins {/plugins {\n    id "org.spongepowered.mixin" version "0.7.+"/' build.gradle
           
-          # Добавляем annotationProcessor и настраиваем refmap
+          # 3. Добавляем annotationProcessor и настраиваем refmap/config
           cat << 'EOF' >> build.gradle
           dependencies {
               annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
@@ -66,7 +69,7 @@ jobs:
           }
           EOF
           
-          # Создаём Java-классы
+          # 4. Создаём Java-классы
           cat << 'EOF' > src/main/java/com/example/examplemod/ExampleMod.java
           package com.example.examplemod;
 
@@ -152,7 +155,7 @@ jobs:
           }
           EOF
           
-          # Добавляем MixinConfigs в mods.toml
+          # 5. Добавляем MixinConfigs в mods.toml
           if ! grep -q "MixinConfigs" src/main/resources/META-INF/mods.toml; then
             echo 'MixinConfigs="fpsboost.mixins.json"' >> src/main/resources/META-INF/mods.toml
           fi
