@@ -41,8 +41,8 @@ jobs:
           cd "$MDK_DIR"
           sed -i 's/^mod_id=.*/mod_id=fpsboost/' gradle.properties
           sed -i 's/^mod_name=.*/mod_name=FPS Boost/' gradle.properties
-          
-          # 1. Перезаписываем settings.gradle (блок pluginManagement в начале файла)
+
+          # 1. Настраиваем settings.gradle
           cat << 'EOF' > settings.gradle
           pluginManagement {
               repositories {
@@ -54,76 +54,138 @@ jobs:
           }
           rootProject.name = 'fpsboost'
           EOF
-          
-          # 2. Настраиваем build.gradle через buildscript + apply plugin
-          # Удаляем старый блок plugins и заменяем его на безопасную инициализацию
-          python3 - << 'PYEOF'
-          import re
-          with open('build.gradle', 'r', encoding='utf-8') as f:
-              content = f.read()
-          
-          # Удаляем блок plugins { ... }, если он есть
-          content = re.sub(r'plugins\s*\{[^}]*\}', '', content, flags=re.DOTALL)
-          
-          # Добавляем buildscript в начало файла
-          buildscript_block = """
-          buildscript {
-              repositories {
-                  maven { url = 'https://maven.minecraftforge.net/' }
-                  maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
-                  mavenCentral()
-              }
-              dependencies {
-                  classpath group: 'net.minecraftforge.gradle', name: 'ForgeGradle', version: '6.0.+', changing: true
-                  classpath 'org.spongepowered:mixingradle:0.7-SNAPSHOT'
+
+          # 2. Создаём чистый build.gradle с правильным порядком плагинов
+          cat << 'EOF' > build.gradle
+          plugins {
+              id 'eclipse'
+              id 'idea'
+              id 'maven-publish'
+              id 'net.minecraftforge.gradle' version '[6.0.16,6.2)'
+              id 'org.spongepowered.mixin' version '0.7.+'
+          }
+
+          group = 'com.example'
+          version = '1.0.0'
+
+          base {
+              archivesName = 'fpsboost'
+          }
+
+          java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+          minecraft {
+              mappings channel: 'official', version: '1.20.1'
+
+              runs {
+                  client {
+                      workingDirectory project.file('run')
+                      property 'forge.logging.markers', 'REGISTRIES'
+                      property 'forge.logging.console.level', 'debug'
+                      mods {
+                          fpsboost {
+                              source sourceSets.main
+                          }
+                      }
+                  }
+                  server {
+                      workingDirectory project.file('run')
+                      property 'forge.logging.markers', 'REGISTRIES'
+                      property 'forge.logging.console.level', 'debug'
+                      mods {
+                          fpsboost {
+                              source sourceSets.main
+                          }
+                      }
+                  }
               }
           }
-          
-          apply plugin: 'net.minecraftforge.gradle'
-          apply plugin: 'org.spongepowered.mixin'
-          apply plugin: 'eclipse'
-          
-          """
-          content = buildscript_block + content
-          
-          # Добавляем настройки mixin и annotationProcessor в конец
-          mixin_config = """
+
+          repositories {
+              mavenCentral()
+          }
+
+          dependencies {
+              minecraft 'net.minecraftforge:forge:1.20.1-47.4.5'
+              annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+          }
+
           mixin {
               add sourceSets.main, "fpsboost.refmap.json"
               config "fpsboost.mixins.json"
           }
-          
-          dependencies {
-              annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+          tasks.named('processResources', ProcessResources).configure {
+              var replaceProperties = [
+                      minecraft_version: '1.20.1',
+                      minecraft_version_range: '[1.20.1,1.21)',
+                      forge_version: '47.4.5',
+                      forge_version_range: '[47,)',
+                      loader_version_range: '[47,)',
+                      mod_id: 'fpsboost',
+                      mod_name: 'FPS Boost',
+                      mod_license: 'MIT',
+                      mod_version: '1.0.0',
+                      mod_authors: 'Woter-hub',
+                      mod_description: 'Aggressive FPS boost through mixins.'
+              ]
+              inputs.properties replaceProperties
+
+              filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+                  expand replaceProperties + [project: project]
+              }
           }
-          """
-          content += mixin_config
-          
-          with open('build.gradle', 'w', encoding='utf-8') as f:
-              f.write(content)
-          PYEOF
-          
+
+          tasks.named('jar', Jar).configure {
+              manifest {
+                  attributes([
+                          'Specification-Title'     : 'fpsboost',
+                          'Specification-Vendor'    : 'Woter-hub',
+                          'Specification-Version'   : '1',
+                          'Implementation-Title'    : project.name,
+                          'Implementation-Version'  : project.jar.archiveVersion,
+                          'Implementation-Vendor'   : 'Woter-hub',
+                          'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+                  ])
+              }
+              finalizedBy 'reobfJar'
+          }
+
+          publishing {
+              publications {
+                  register('mavenJava', MavenPublication) {
+                      artifact jar
+                  }
+              }
+              repositories {
+                  maven {
+                      url "file://${project.projectDir}/mcmodsrepo"
+                  }
+              }
+          }
+          EOF
+
           # 3. Создаём Java-классы и ресурсы
           cat << 'EOF' > src/main/java/com/example/examplemod/ExampleMod.java
           package com.example.examplemod;
-          
+
           import net.minecraftforge.common.MinecraftForge;
           import net.minecraftforge.fml.common.Mod;
-          
+
           @Mod(ExampleMod.MODID)
           public class ExampleMod {
               public static final String MODID = "fpsboost";
-          
+
               public ExampleMod() {
                   MinecraftForge.EVENT_BUS.register(this);
               }
           }
           EOF
-          
+
           mkdir -p src/main/java/com/example/examplemod/mixin
           cat << 'EOF' > src/main/java/com/example/examplemod/mixin/EntityShadowMixin.java
           package com.example.examplemod.mixin;
-          
+
           import com.mojang.blaze3d.vertex.PoseStack;
           import net.minecraft.client.renderer.MultiBufferSource;
           import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
@@ -133,7 +195,7 @@ jobs:
           import org.spongepowered.asm.mixin.injection.At;
           import org.spongepowered.asm.mixin.injection.Inject;
           import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-          
+
           @Mixin(EntityRenderDispatcher.class)
           public class EntityShadowMixin {
               @Inject(
@@ -148,17 +210,17 @@ jobs:
               }
           }
           EOF
-          
+
           cat << 'EOF' > src/main/java/com/example/examplemod/mixin/ParticleMixin.java
           package com.example.examplemod.mixin;
-          
+
           import net.minecraft.client.particle.Particle;
           import net.minecraft.client.particle.ParticleEngine;
           import org.spongepowered.asm.mixin.Mixin;
           import org.spongepowered.asm.mixin.injection.At;
           import org.spongepowered.asm.mixin.injection.Inject;
           import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-          
+
           @Mixin(ParticleEngine.class)
           public class ParticleMixin {
               @Inject(
@@ -173,7 +235,7 @@ jobs:
               }
           }
           EOF
-          
+
           cat << 'EOF' > src/main/resources/fpsboost.mixins.json
           {
             "required": true,
@@ -188,7 +250,7 @@ jobs:
             "minVersion": "0.8"
           }
           EOF
-          
+
           # 4. Добавляем MixinConfigs в mods.toml
           if ! grep -q "MixinConfigs" src/main/resources/META-INF/mods.toml; then
             echo 'MixinConfigs="fpsboost.mixins.json"' >> src/main/resources/META-INF/mods.toml
